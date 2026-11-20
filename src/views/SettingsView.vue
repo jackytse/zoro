@@ -26,8 +26,18 @@ const isLoading = ref(true);
  */
 const activeTab = ref("general");
 const tabItems = computed(() => [
-  { label: t("settings.tabGeneral"), icon: "i-lucide-settings-2", value: "general", slot: "general" },
-  { label: t("settings.tabProjects"), icon: "i-lucide-folder-open", value: "projects", slot: "projects" },
+  {
+    label: t("settings.tabGeneral"),
+    icon: "i-lucide-settings-2",
+    value: "general",
+    slot: "general",
+  },
+  {
+    label: t("settings.tabProjects"),
+    icon: "i-lucide-folder-open",
+    value: "projects",
+    slot: "projects",
+  },
   { label: t("settings.tabTools"), icon: "i-lucide-wrench", value: "tools", slot: "tools" },
 ]);
 
@@ -318,6 +328,13 @@ const shortcutPreview = ref<string | null>(null);
 
 /** 平台判定：Super 在 macOS 是 ⌘，Windows 是 Win 键 */
 const isMac = navigator.platform.toUpperCase().includes("MAC");
+const isWindows = navigator.platform.toUpperCase().includes("WIN");
+
+/**
+ * 平台默认组合（与 Rust shortcut.rs 的 DEFAULT_SHORTCUT 对齐）：
+ * Windows = Alt+Shift+P（Win 键组合常被系统占用注册失败），其余平台 Super 随平台解析
+ */
+const DEFAULT_SHORTCUT = isWindows ? "Alt+Shift+P" : "Super+Shift+P";
 
 /** 把 global-hotkey 格式转成平台化展示文案 */
 function formatShortcut(raw: string) {
@@ -331,7 +348,7 @@ function formatShortcut(raw: string) {
 const shortcutDisplay = computed(() => {
   const custom = config.value?.globalShortcut;
   if (custom === "") return t("settings.shortcutDisabled");
-  return formatShortcut(custom ?? "Super+Shift+P");
+  return formatShortcut(custom ?? DEFAULT_SHORTCUT);
 });
 
 async function startRecording() {
@@ -436,10 +453,10 @@ async function openInTerminalFromSettings(project: Project) {
 }
 
 /** 展示用归一化：旧配置里的 "existing" 等价于 "tab"，避免 RadioGroup 匹配不到 */
-const terminalModeDisplay = computed<"window" | "tab">(
-  () => (config.value?.terminalOpenMode === "tab" || config.value?.terminalOpenMode === "existing"
+const terminalModeDisplay = computed<"window" | "tab">(() =>
+  config.value?.terminalOpenMode === "tab" || config.value?.terminalOpenMode === "existing"
     ? "tab"
-    : "window"),
+    : "window",
 );
 
 /** 设置终端打开方式；失败时重新拉取配置以回弹选项状态。
@@ -457,8 +474,8 @@ async function setTerminalMode(mode: string) {
 /* ---------- 通用设置：文件管理器打开方式 ---------- */
 
 /** 展示用归一化：None / 脏数据一律显示为默认的 "window" */
-const folderModeDisplay = computed<"window" | "tab">(
-  () => (config.value?.folderOpenMode === "tab" ? "tab" : "window"),
+const folderModeDisplay = computed<"window" | "tab">(() =>
+  config.value?.folderOpenMode === "tab" ? "tab" : "window",
 );
 
 /** 设置文件管理器打开方式；失败时重新拉取配置以回弹选项状态 */
@@ -807,7 +824,7 @@ export default { name: "SettingsView" };
             </div>
           </div>
           <p class="mt-2 text-xs text-muted">
-            {{ t("settings.shortcutDesc", { default: formatShortcut("Super+Shift+P") }) }}
+            {{ t("settings.shortcutDesc", { default: formatShortcut(DEFAULT_SHORTCUT) }) }}
           </p>
         </div>
       </UCard>
@@ -972,12 +989,7 @@ export default { name: "SettingsView" };
           </div>
           <div class="flex shrink-0 items-center gap-2">
             <!-- CNB 用官方风车 logo（brands.ts 内联 SVG），不宜用 lucide 通用图标替代 -->
-            <UButton
-              size="sm"
-              color="neutral"
-              variant="soft"
-              @click="openRepo(REPO_CNB)"
-            >
+            <UButton size="sm" color="neutral" variant="soft" @click="openRepo(REPO_CNB)">
               <ToolIcon tool-id="cnb" icon-class="size-4" />
               CNB
             </UButton>
@@ -1005,7 +1017,11 @@ export default { name: "SettingsView" };
         <form class="space-y-4" @submit.prevent="addProject">
           <div class="grid gap-4 sm:grid-cols-2">
             <UFormField :label="t('settings.projectName')">
-              <UInput v-model="form.name" :placeholder="t('settings.namePlaceholder')" class="w-full" />
+              <UInput
+                v-model="form.name"
+                :placeholder="t('settings.namePlaceholder')"
+                class="w-full"
+              />
             </UFormField>
             <UFormField :label="t('settings.tool')">
               <USelect v-model="form.toolId" :items="toolOptions" class="w-full" />
@@ -1060,7 +1076,9 @@ export default { name: "SettingsView" };
       <!-- 已配置项目 -->
       <UCard>
         <template #header>
-          <p class="font-medium">{{ t("settings.configuredProjects", { n: config?.projects.length ?? 0 }) }}</p>
+          <p class="font-medium">
+            {{ t("settings.configuredProjects", { n: config?.projects.length ?? 0 }) }}
+          </p>
         </template>
         <div v-if="isLoading" class="flex flex-col gap-2">
           <USkeleton v-for="i in 3" :key="i" class="h-10 rounded-lg" />
@@ -1193,29 +1211,29 @@ export default { name: "SettingsView" };
         </div>
         <OverlayScrollbar class="max-h-80">
           <div class="space-y-1">
-          <label
-            v-for="item in scanItems"
-            :key="item.path"
-            class="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-elevated"
-          >
-            <UCheckbox v-model="importSelection[item.path]" />
-            <ToolIcon
-              :tool-id="item.toolId"
-              :fallback-icon="config?.tools.find((t) => t.id === item.toolId)?.icon"
-              icon-class="size-5 shrink-0"
-            />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm font-medium">{{ item.name }}</span>
-              <span class="block truncate text-xs text-muted">{{ item.path }}</span>
-            </span>
-            <!-- 允许改选打开工具：比如 JetBrains 里记的目录想用 Cursor 打开 -->
-            <USelect
-              v-model="importTool[item.path]"
-              :items="toolOptions"
-              size="sm"
-              class="w-44 shrink-0"
-            />
-          </label>
+            <label
+              v-for="item in scanItems"
+              :key="item.path"
+              class="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-elevated"
+            >
+              <UCheckbox v-model="importSelection[item.path]" />
+              <ToolIcon
+                :tool-id="item.toolId"
+                :fallback-icon="config?.tools.find((t) => t.id === item.toolId)?.icon"
+                icon-class="size-5 shrink-0"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-sm font-medium">{{ item.name }}</span>
+                <span class="block truncate text-xs text-muted">{{ item.path }}</span>
+              </span>
+              <!-- 允许改选打开工具：比如 JetBrains 里记的目录想用 Cursor 打开 -->
+              <USelect
+                v-model="importTool[item.path]"
+                :items="toolOptions"
+                size="sm"
+                class="w-44 shrink-0"
+              />
+            </label>
           </div>
         </OverlayScrollbar>
       </template>

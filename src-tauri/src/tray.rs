@@ -161,6 +161,44 @@ pub fn create_app_menu(app: &AppHandle) -> tauri::Result<()> {
   Ok(())
 }
 
+/// 常规托盘图标的原始字节。
+/// - Windows：彩色应用图标（深绿方块 + 亮绿 Z）；
+/// - macOS：同一造型的黑白模板图（圆角方块描边 + Z），靠模板机制随明暗主题反色；
+/// - Linux：沿用原六边形黑白图（无模板机制，直接显示黑白原图）。
+fn tray_icon_bytes() -> &'static [u8] {
+  #[cfg(target_os = "windows")]
+  {
+    include_bytes!("../icons/tray-color.png")
+  }
+  #[cfg(target_os = "macos")]
+  {
+    include_bytes!("../icons/tray-macos.png")
+  }
+  #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+  {
+    include_bytes!("../icons/tray.png")
+  }
+}
+
+/// 「有更新」角标图标的原始字节。
+/// - Windows：彩色版（图标右下角红点）；
+/// - macOS：黑白模板版（右下角圆点，模板机制下随主题反色）；
+/// - Linux：原六边形黑白角标版。
+fn tray_update_icon_bytes() -> &'static [u8] {
+  #[cfg(target_os = "windows")]
+  {
+    include_bytes!("../icons/tray-update-color.png")
+  }
+  #[cfg(target_os = "macos")]
+  {
+    include_bytes!("../icons/tray-update-macos.png")
+  }
+  #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+  {
+    include_bytes!("../icons/tray-update.png")
+  }
+}
+
 /// 创建托盘图标：左键 = 弹出最近项目，右键 = 系统菜单（显示主窗口 / 退出）。
 pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
   // 菜单语言跟随配置；此时 AppState 已 manage（lib.rs setup 顺序保证）
@@ -171,10 +209,10 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
   let menu = build_menu(app, &locale)?;
 
   TrayIconBuilder::with_id(TRAY_ID)
-    .icon(tauri::image::Image::from_bytes(include_bytes!(
-      "../icons/tray.png"
-    ))?)
-    // macOS：按模板图标渲染，随明暗主题自动反色
+    .icon(tauri::image::Image::from_bytes(tray_icon_bytes())?)
+    // macOS：按模板图标渲染，随明暗主题自动反色。
+    // Windows / Linux 无模板机制，此项无效，直接显示原图
+    // （Windows 彩色 / Linux 黑白），符合「仅 macOS 特殊」的预期。
     .icon_as_template(true)
     .menu(&menu)
     // 左键留给弹窗逻辑，菜单只在右键出现
@@ -205,16 +243,16 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// 切换托盘图标的「有更新」角标：常规图标 ↔ 带圆点角标的图标。
 /// 由 set_tray_update_badge 命令调用（自动检测发现新版本时加角标，
-/// 恢复最新时摘除）。两份图标都是模板图，随明暗主题自动反色。
+/// 恢复最新时摘除）。图标字节按平台选择：Windows 彩色、其余黑白模板。
 pub fn set_update_badge(app: &AppHandle, has_update: bool) {
   let Some(tray) = app.tray_by_id(TRAY_ID) else {
     log::warn!("托盘图标不存在，更新角标未切换");
     return;
   };
   let bytes: &[u8] = if has_update {
-    include_bytes!("../icons/tray-update.png")
+    tray_update_icon_bytes()
   } else {
-    include_bytes!("../icons/tray.png")
+    tray_icon_bytes()
   };
   let icon = match tauri::image::Image::from_bytes(bytes) {
     Ok(icon) => icon,
@@ -262,6 +300,10 @@ pub fn create_popup_window(app: &AppHandle) -> tauri::Result<()> {
     .decorations(false)
     // 透明窗口 + 前端圆角，做出悬浮卡片观感
     .transparent(true)
+    // WebView2 默认背景是白色：不显式设成全透明时，圆角外侧会透出白角
+    // （Windows 特有；macOS 的 WKWebView 跟随窗口透明，无此问题）。
+    // 只认 alpha=0，任何非 0 alpha 在 Windows 上都会被忽略。
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .shadow(true)
     .always_on_top(true)
     .skip_taskbar(true)

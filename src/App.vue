@@ -7,6 +7,10 @@ import { useAppTheme } from "./composables/useAppTheme";
 import { useNotify, useToastBlurDismiss } from "./composables/useNotify";
 import { useStartupUpdateCheck } from "./composables/useUpdater";
 import OverlayScrollbar from "./components/OverlayScrollbar.vue";
+import appIconColor from "./assets/app-icon-color.png";
+
+/** Windows 标题栏图标用彩色应用 logo，与彩色托盘一致；macOS/Linux 保持六边形 */
+const isWindows = navigator.platform.toUpperCase().includes("WIN");
 
 /**
  * 明暗主题：Nuxt UI 的组件样式跟着 html 上的 .dark 类走，
@@ -38,6 +42,19 @@ let offQuitConfirmHint: (() => void) | null = null;
 /** 窗口失焦关闭限时 toast 的解绑函数 */
 let offToastBlur: (() => void) | null = null;
 
+/**
+ * Ctrl/Cmd+W 关闭主窗口：等价于点标题栏 X（托盘常驻语义 = 隐藏）。
+ * Windows 没有应用菜单预定义项的 Cmd+W（托盘菜单的快捷键只对菜单生效），
+ * 必须由前端监听补齐；macOS 原生 Cmd+W 走菜单 performClose，
+ * WebView 收不到时无副作用，收到时重复隐藏也无害，保持与弹窗同款写法。
+ */
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key === "w" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    void desktop.hideMainWindow();
+  }
+}
+
 onMounted(() => {
   void desktop
     .getConfig()
@@ -55,6 +72,8 @@ onMounted(() => {
   });
   // 窗口失焦时主动清掉限时 toast：WebView 后台节流会让自动关闭计时器失效
   offToastBlur = useToastBlurDismiss();
+  // Ctrl/Cmd+W 关闭主窗口（见 onWindowKeydown 注释）
+  window.addEventListener("keydown", onWindowKeydown);
   // 启动自动检测更新（延迟 5s 静默执行）：发现新版本时 toast 提示并提供
   // 「立即更新」按钮；内部有模块级守卫，整个生命周期只检测一次
   useStartupUpdateCheck();
@@ -64,6 +83,7 @@ onBeforeUnmount(() => {
   offConfigChanged?.();
   offQuitConfirmHint?.();
   offToastBlur?.();
+  window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>
 
@@ -92,7 +112,9 @@ onBeforeUnmount(() => {
           class="pointer-events-none absolute inset-x-0 inset-y-0 flex items-center justify-center gap-1.5 text-sm font-semibold select-none"
           data-tauri-drag-region
         >
-          <UIcon name="i-lucide-hexagon" class="size-4 text-primary" />
+          <!-- Windows 用彩色应用图标（与托盘同源）；其余平台保持六边形 -->
+          <img v-if="isWindows" :src="appIconColor" alt="" class="size-4" draggable="false" />
+          <UIcon v-else name="i-lucide-hexagon" class="size-4 text-primary" />
           Zoro
         </div>
 

@@ -22,7 +22,25 @@ use tauri_plugin_autostart::ManagerExt as _;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  tauri::Builder::default()
+  let builder = tauri::Builder::default();
+
+  // 单实例：仅「发布构建」启用（tauri build / cargo build --release）。
+  //
+  // 开发构建（pnpm tauri dev）必须跳过：本应用是托盘常驻型（关窗口只隐藏、
+  // 进程不退出），dev 热重载或重复运行时旧实例还持有单实例锁与全局快捷键，
+  // 新启动的实例会被插件判为「第二实例」而秒退，表现为 dev「启动即失败」、
+  // 窗口不出现。dev 期没有强制单实例的必要，故用 cfg 条件裁掉插件注册。
+  #[cfg(not(debug_assertions))]
+  let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+    if args.iter().any(|a| a == "--hidden") {
+      log::info!("单实例：第二实例携带 --hidden，静默忽略并退出");
+      return;
+    }
+    log::info!("单实例：检测到第二实例启动，唤起已有窗口");
+    tray::show_main_window(app);
+  }));
+
+  builder
     .setup(|app| {
       // 诊断模式：--debug-monitors 打印显示器原始数据后退出，
       // 用于排查多显示器下托盘弹窗定位问题
@@ -182,6 +200,7 @@ pub fn run() {
       commands::set_auto_check_update,
       commands::set_tray_update_badge,
       commands::show_main_window,
+      commands::hide_main_window,
       commands::hide_tray_popup,
       commands::quit_app,
       commands::open_url,

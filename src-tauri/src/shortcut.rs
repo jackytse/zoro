@@ -16,7 +16,16 @@ use std::str::FromStr;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
-/// 平台默认组合：macOS = ⌘+Shift+P，Windows = Win+Shift+P（Super 随平台解析）。
+/// 平台默认组合：
+/// - macOS = ⌘+Shift+P（Super 解析为 ⌘）；
+/// - Windows = Alt+Shift+P——Win 键组合（Win+Shift+P）被系统/其他软件
+///   大量占用，实测常注册失败，换 Alt 系避免冲突；
+/// - Linux 沿用 Super+Shift+P（Super = Meta 键）。
+#[cfg(target_os = "macos")]
+pub const DEFAULT_SHORTCUT: &str = "Super+Shift+P";
+#[cfg(target_os = "windows")]
+pub const DEFAULT_SHORTCUT: &str = "Alt+Shift+P";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const DEFAULT_SHORTCUT: &str = "Super+Shift+P";
 
 /// 把配置里的原始值解析成要注册的目标组合。

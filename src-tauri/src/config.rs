@@ -56,7 +56,7 @@ pub struct Config {
   pub tools: Vec<Tool>,
   pub projects: Vec<Project>,
   /// 全局快捷键（global-hotkey 格式，如 "Super+Shift+P"）。
-  /// None = 平台默认（⌘+Shift+P / Win+Shift+P）；Some("") = 禁用。
+  /// None = 平台默认（⌘+Shift+P / Alt+Shift+P）；Some("") = 禁用。
   #[serde(default)]
   pub global_shortcut: Option<String>,
   /// 开机自动启动，默认开启；自启动时带 --hidden 参数最小化到托盘。
@@ -180,9 +180,12 @@ pub struct CatalogEntry {
   /// macOS open -a 兜底用的应用名
   pub app_name: &'static str,
   pub icon: &'static str,
-  /// macOS .app 包探测路径（任一存在即视为已安装）；
-  /// 非 macOS 平台按 command 是否在 PATH 里探测
+  /// macOS .app 包探测路径（任一存在即视为已安装）
   pub app_paths: &'static [&'static str],
+  /// Windows 可执行文件探测路径（任一存在即视为已安装）。
+  /// 支持 `%ENV_VAR%` 环境变量展开与目录段 `*`/`?` 通配——JetBrains 系
+  /// 安装目录带版本号（如 `IntelliJ IDEA 2024.3`），必须用通配匹配。
+  pub win_paths: &'static [&'static str],
 }
 
 impl CatalogEntry {
@@ -214,6 +217,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Visual Studio Code",
     icon: "i-lucide-file-code-2",
     app_paths: &["/Applications/Visual Studio Code.app", "~/Applications/Visual Studio Code.app"],
+    win_paths: &[
+      "%LOCALAPPDATA%/Programs/Microsoft VS Code/Code.exe",
+      "%ProgramFiles%/Microsoft VS Code/Code.exe",
+      "%ProgramFiles(x86)%/Microsoft VS Code/Code.exe",
+    ],
   },
   CatalogEntry {
     id: "cursor",
@@ -223,6 +231,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Cursor",
     icon: "i-lucide-mouse-pointer-2",
     app_paths: &["/Applications/Cursor.app", "~/Applications/Cursor.app"],
+    win_paths: &[
+      "%LOCALAPPDATA%/Programs/Cursor/Cursor.exe",
+      "%LOCALAPPDATA%/cursor/Cursor.exe",
+      "%ProgramFiles%/Cursor/Cursor.exe",
+    ],
   },
   CatalogEntry {
     id: "windsurf",
@@ -232,6 +245,10 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Windsurf",
     icon: "i-lucide-navigation",
     app_paths: &["/Applications/Windsurf.app", "~/Applications/Windsurf.app"],
+    win_paths: &[
+      "%LOCALAPPDATA%/Programs/Windsurf/Windsurf.exe",
+      "%LOCALAPPDATA%/Windsurf/Windsurf.exe",
+    ],
   },
   CatalogEntry {
     id: "idea",
@@ -241,6 +258,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "IntelliJ IDEA",
     icon: "i-lucide-coffee",
     app_paths: &["/Applications/IntelliJ IDEA.app", "~/Applications/IntelliJ IDEA.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/IntelliJ IDEA */bin/idea64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/IntelliJ IDEA */bin/idea64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/IDEA-U/ch-*/*/bin/idea64.exe",
+    ],
   },
   CatalogEntry {
     id: "pycharm",
@@ -250,6 +272,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "PyCharm",
     icon: "i-lucide-flask-conical",
     app_paths: &["/Applications/PyCharm.app", "~/Applications/PyCharm.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/PyCharm */bin/pycharm64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/PyCharm */bin/pycharm64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/PyCharm-*/ch-*/*/bin/pycharm64.exe",
+    ],
   },
   CatalogEntry {
     id: "webstorm",
@@ -259,6 +286,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "WebStorm",
     icon: "i-lucide-globe",
     app_paths: &["/Applications/WebStorm.app", "~/Applications/WebStorm.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/WebStorm */bin/webstorm64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/WebStorm */bin/webstorm64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/WebStorm/ch-*/*/bin/webstorm64.exe",
+    ],
   },
   CatalogEntry {
     id: "goland",
@@ -268,6 +300,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "GoLand",
     icon: "i-lucide-braces",
     app_paths: &["/Applications/GoLand.app", "~/Applications/GoLand.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/GoLand */bin/goland64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/GoLand */bin/goland64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/GoLand/ch-*/*/bin/goland64.exe",
+    ],
   },
   CatalogEntry {
     id: "clion",
@@ -277,6 +314,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "CLion",
     icon: "i-lucide-binary",
     app_paths: &["/Applications/CLion.app", "~/Applications/CLion.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/CLion */bin/clion64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/CLion */bin/clion64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/CLion/ch-*/*/bin/clion64.exe",
+    ],
   },
   CatalogEntry {
     id: "rider",
@@ -286,6 +328,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Rider",
     icon: "i-lucide-package",
     app_paths: &["/Applications/Rider.app", "~/Applications/Rider.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/Rider */bin/rider64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/Rider */bin/rider64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/Rider/ch-*/*/bin/rider64.exe",
+    ],
   },
   CatalogEntry {
     id: "phpstorm",
@@ -295,6 +342,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "PhpStorm",
     icon: "i-lucide-code-xml",
     app_paths: &["/Applications/PhpStorm.app", "~/Applications/PhpStorm.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/PhpStorm */bin/phpstorm64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/PhpStorm */bin/phpstorm64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/PhpStorm/ch-*/*/bin/phpstorm64.exe",
+    ],
   },
   CatalogEntry {
     id: "datagrip",
@@ -304,6 +356,11 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "DataGrip",
     icon: "i-lucide-database",
     app_paths: &["/Applications/DataGrip.app", "~/Applications/DataGrip.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/DataGrip */bin/datagrip64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/DataGrip */bin/datagrip64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/DataGrip/ch-*/*/bin/datagrip64.exe",
+    ],
   },
   CatalogEntry {
     id: "rubymine",
@@ -313,16 +370,26 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "RubyMine",
     icon: "i-lucide-gem",
     app_paths: &["/Applications/RubyMine.app", "~/Applications/RubyMine.app"],
+    win_paths: &[
+      "%ProgramFiles%/JetBrains/RubyMine */bin/rubymine64.exe",
+      "%LOCALAPPDATA%/Programs/JetBrains/RubyMine */bin/rubymine64.exe",
+      "%LOCALAPPDATA%/JetBrains/Toolbox/apps/RubyMine/ch-*/*/bin/rubymine64.exe",
+    ],
   },
   CatalogEntry {
     id: "android-studio",
     name: "Android Studio",
-    // Android Studio 没有 CLI，直接走 open -a 兜底链路
+    // Android Studio 没有跨平台统一 CLI，macOS 走 open -a，Windows 走安装路径探测
     command: "open",
     args: &["-a", "Android Studio"],
     app_name: "Android Studio",
     icon: "i-lucide-smartphone",
     app_paths: &["/Applications/Android Studio.app", "~/Applications/Android Studio.app"],
+    win_paths: &[
+      "%ProgramFiles%/Android/Android Studio/bin/studio64.exe",
+      "%ProgramFiles%/Android/Android Studio */bin/studio64.exe",
+      "%LOCALAPPDATA%/Programs/Android/Android Studio/bin/studio64.exe",
+    ],
   },
   CatalogEntry {
     id: "xcode",
@@ -332,6 +399,7 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Xcode",
     icon: "i-lucide-hammer",
     app_paths: &["/Applications/Xcode.app", "~/Applications/Xcode.app"],
+    win_paths: &[], // Xcode 仅 macOS
   },
   CatalogEntry {
     id: "sublime",
@@ -341,6 +409,12 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Sublime Text",
     icon: "i-lucide-text",
     app_paths: &["/Applications/Sublime Text.app", "~/Applications/Sublime Text.app"],
+    win_paths: &[
+      "%ProgramFiles%/Sublime Text/subl.exe",
+      "%ProgramFiles%/Sublime Text 3/subl.exe",
+      "%ProgramFiles%/Sublime Text 4/subl.exe",
+      "%LOCALAPPDATA%/Programs/Sublime Text/subl.exe",
+    ],
   },
   CatalogEntry {
     id: "zed",
@@ -351,6 +425,10 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "Zed",
     icon: "i-lucide-zap",
     app_paths: &["/Applications/Zed.app", "~/Applications/Zed.app"],
+    win_paths: &[
+      "%LOCALAPPDATA%/Programs/Zed/zed.exe",
+      "%USERPROFILE%/.local/bin/zed.exe",
+    ],
   },
   CatalogEntry {
     id: "iterm",
@@ -361,6 +439,7 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
     app_name: "iTerm",
     icon: "i-lucide-terminal",
     app_paths: &["/Applications/iTerm.app", "/Applications/iTerm2.app"],
+    win_paths: &[], // iTerm 仅 macOS
   },
   CatalogEntry {
     id: "terminal",
@@ -374,13 +453,16 @@ pub const TOOL_CATALOG: [CatalogEntry; 18] = [
       "/System/Applications/Utilities/Terminal.app",
       "/Applications/Utilities/Terminal.app",
     ],
+    win_paths: &[], // Terminal.app 仅 macOS
   },
 ];
 
 /// 判断目录条目对应的工具是否已安装。
 /// - macOS：.app 包路径任一存在即已安装（~ 前缀展开）；
-/// - 其他平台：command 可在 PATH 里解析到即已安装（用 sh 的 command -v，
-///   一次子进程调用，只在启动同步时执行数次，无性能顾虑）。
+/// - Windows：CLI 用 `where.exe` 在 PATH 里解析；无 CLI（open -a 形态）或
+///   PATH 未命中的工具，再按标准安装路径（Program Files / LOCALAPPDATA 等）
+///   做 glob 探测。GUI 工具常不把 CLI 加入 PATH，路径探测是 Windows 的关键补充。
+/// - Linux 等其他平台：沿用 `sh` 的 `command -v`（这些平台自带 sh）。
 fn catalog_installed(entry: &CatalogEntry) -> bool {
   #[cfg(target_os = "macos")]
   {
@@ -389,7 +471,22 @@ fn catalog_installed(entry: &CatalogEntry) -> bool {
       .iter()
       .any(|p| Path::new(&expand_tilde(p)).exists())
   }
-  #[cfg(not(target_os = "macos"))]
+  #[cfg(target_os = "windows")]
+  {
+    // 1) CLI 在 PATH 里：where.exe 是 Windows 原生的 command -v 等价物
+    if entry.command != "open"
+      && Command::new("where.exe")
+        .arg(entry.command)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+      return true;
+    }
+    // 2) 标准安装路径探测（含 JetBrains 带版本号的目录）
+    entry.win_paths.iter().any(|p| win_glob_exists(p))
+  }
+  #[cfg(not(any(target_os = "macos", target_os = "windows")))]
   {
     // 只有 open -a 形态的条目（无真实 CLI）在非 macOS 上无法使用
     if entry.command == "open" {
@@ -401,6 +498,93 @@ fn catalog_installed(entry: &CatalogEntry) -> bool {
       .map(|s| s.success())
       .unwrap_or(false)
   }
+}
+
+/// 展开 Windows 路径中的 `%ENV_VAR%`；遇到未定义变量返回 None（路径跳过）。
+#[cfg(target_os = "windows")]
+fn expand_win_env(pattern: &str) -> Option<String> {
+  let mut out = String::new();
+  let mut rest = pattern;
+  while let Some(start) = rest.find('%') {
+    out.push_str(&rest[..start]);
+    let after = &rest[start + 1..];
+    let Some(end) = after.find('%') else {
+      out.push('%');
+      out.push_str(after);
+      return Some(out);
+    };
+    let key = &after[..end];
+    match std::env::var(key) {
+      Ok(value) => out.push_str(&value),
+      Err(_) => return None, // 变量未定义：这个候选路径直接跳过
+    }
+    rest = &after[end + 1..];
+  }
+  out.push_str(rest);
+  Some(out)
+}
+
+/// 单个路径段的 glob 匹配：`*` 匹配任意长度字符，`?` 匹配单个字符。
+/// Windows 文件系统大小写不敏感，故先转小写再比。
+#[cfg(target_os = "windows")]
+fn glob_segment_match(pattern: &str, name: &str) -> bool {
+  fn inner(p: &[u8], s: &[u8]) -> bool {
+    if p.is_empty() {
+      return s.is_empty();
+    }
+    match p[0] {
+      b'*' => inner(&p[1..], s) || (!s.is_empty() && inner(p, &s[1..])),
+      b'?' => !s.is_empty() && inner(&p[1..], &s[1..]),
+      c => !s.is_empty() && c == s[0] && inner(&p[1..], &s[1..]),
+    }
+  }
+  inner(pattern.to_ascii_lowercase().as_bytes(), name.to_ascii_lowercase().as_bytes())
+}
+
+/// 按路径段递归展开 glob：遇到含 `*` 或 `?` 的段时枚举父目录下的条目逐一匹配。
+#[cfg(target_os = "windows")]
+fn win_glob_walk(base: &Path, segments: &[&str]) -> bool {
+  let Some((head, tail)) = segments.split_first() else {
+    return base.exists();
+  };
+  if head.contains('*') || head.contains('?') {
+    let Ok(entries) = std::fs::read_dir(base) else {
+      return false;
+    };
+    for entry in entries.flatten() {
+      let name = entry.file_name();
+      let name = name.to_string_lossy();
+      if glob_segment_match(head, &name) && win_glob_walk(&entry.path(), tail) {
+        return true;
+      }
+    }
+    false
+  } else {
+    win_glob_walk(&base.join(head), tail)
+  }
+}
+
+/// 判断一条 Windows 安装路径是否存在（支持 `%ENV%` + 目录段通配）。
+#[cfg(target_os = "windows")]
+fn win_glob_exists(pattern: &str) -> bool {
+  let Some(expanded) = expand_win_env(pattern) else {
+    return false;
+  };
+  // 统一分隔符：配置里用 /，展开后的环境变量可能是 \
+  let normalized = expanded.replace('\\', "/");
+  let segments: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+  if segments.is_empty() {
+    return false;
+  }
+  // 首段形如 "C:"，作为根保留尾部反斜杠，否则 join 会退化成相对路径
+  let mut root = PathBuf::new();
+  let rest = if segments[0].ends_with(':') {
+    root.push(format!("{}\\", segments[0]));
+    &segments[1..]
+  } else {
+    &segments[..]
+  };
+  win_glob_walk(&root, rest)
 }
 
 /// 启动时的工具同步：让配置里的 tools 始终反映本机实际安装情况。
@@ -799,10 +983,13 @@ mod tests {
     let home = tmp.to_string_lossy();
 
     // 拼写错误（中间目录）→ 建议真实目录并拼回尾部
-    let typo = format!("{home}/Projecjs/zoro");
+    // 用 PathBuf 逐级 join 拼期望值：Windows 上路径分隔符是 \，不能硬编码 /
+    let typo = tmp.join("Projecjs").join("zoro");
+    let typo = typo.to_string_lossy();
+    let expected = tmp.join("Projects").join("zoro");
     assert_eq!(
       suggest_similar_dir(&typo),
-      Some(format!("{home}/Projects/zoro"))
+      Some(expected.to_string_lossy().into_owned())
     );
 
     // 完全不存在的名字且无相近项 → None
@@ -810,5 +997,65 @@ mod tests {
     assert_eq!(suggest_similar_dir(&nonsense), None);
 
     std::fs::remove_dir_all(&tmp).unwrap();
+  }
+
+  // ===== Windows 工具探测 =====
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn win_glob_segment_matcher() {
+    assert!(glob_segment_match("IntelliJ IDEA *", "IntelliJ IDEA 2024.3"));
+    assert!(glob_segment_match("ch-*", "ch-0"));
+    assert!(glob_segment_match("PyCharm-*", "PyCharm-2023.1"));
+    assert!(glob_segment_match("Code.exe", "code.exe")); // 大小写不敏感
+    assert!(!glob_segment_match("WebStorm *", "IntelliJ IDEA 2024.3"));
+    assert!(!glob_segment_match("idea64.exe", "idea64.dll"));
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn win_env_expansion() {
+    // 用进程唯一的变量名，测试串行执行，无数据竞争
+    unsafe { std::env::set_var("ZORO_TEST_ROOT", "C:\\zoro-test-root") };
+    assert_eq!(
+      expand_win_env("%ZORO_TEST_ROOT%/Programs/Tool.exe"),
+      Some("C:\\zoro-test-root/Programs/Tool.exe".into())
+    );
+    // 未定义变量 → None（跳过该候选路径）
+    unsafe { std::env::remove_var("ZORO_TEST_UNDEFINED_XYZ") };
+    assert_eq!(expand_win_env("%ZORO_TEST_UNDEFINED_XYZ%/Tool.exe"), None);
+    unsafe { std::env::remove_var("ZORO_TEST_ROOT") };
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn win_glob_detects_versioned_ide_dir() {
+    // 模拟 JetBrains 带版本号的目录结构
+    let tmp = std::env::temp_dir().join(format!("zoro-win-glob-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let idea_exe = tmp.join("JetBrains/IntelliJ IDEA 2024.3/bin/idea64.exe");
+    std::fs::create_dir_all(idea_exe.parent().unwrap()).unwrap();
+    std::fs::write(&idea_exe, b"").unwrap();
+
+    let pattern = format!("{}/JetBrains/IntelliJ IDEA */bin/idea64.exe", tmp.display());
+    assert!(win_glob_exists(&pattern), "带版本号的 IDEA 目录应被探测到");
+
+    let missing = format!("{}/JetBrains/WebStorm */bin/webstorm64.exe", tmp.display());
+    assert!(!win_glob_exists(&missing), "未安装的 WebStorm 不应被探测到");
+
+    std::fs::remove_dir_all(&tmp).unwrap();
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn win_catalog_detects_path_tool() {
+    // code 在 PATH 里（开发环境），应判定为已安装；xcode 无 Windows 路径，应为未安装
+    let vscode = TOOL_CATALOG.iter().find(|e| e.id == "vscode").unwrap();
+    let xcode = TOOL_CATALOG.iter().find(|e| e.id == "xcode").unwrap();
+    assert!(
+      catalog_installed(vscode) || vscode.win_paths.iter().any(|p| win_glob_exists(p)),
+      "VS Code 应能通过 PATH 或标准安装路径探测到"
+    );
+    assert!(!catalog_installed(xcode), "Xcode 在 Windows 上应为未安装");
   }
 }

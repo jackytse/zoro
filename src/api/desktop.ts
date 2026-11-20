@@ -91,16 +91,13 @@ export const desktop = {
   scanTerminalTools: () => invoke<TerminalTool[]>("scan_terminal_tools"),
 
   /** 设置默认终端工具："iterm" / "terminal"，null = 自动推荐（装了 iTerm 用 iTerm） */
-  setTerminalTool: (tool: string | null) =>
-    invoke<DesktopConfig>("set_terminal_tool", { tool }),
+  setTerminalTool: (tool: string | null) => invoke<DesktopConfig>("set_terminal_tool", { tool }),
 
   /** 设置终端打开方式："window"（新窗口，默认）或 "tab"（新选项卡） */
-  setTerminalMode: (mode: "window" | "tab") =>
-    invoke<DesktopConfig>("set_terminal_mode", { mode }),
+  setTerminalMode: (mode: "window" | "tab") => invoke<DesktopConfig>("set_terminal_mode", { mode }),
 
   /** 设置文件管理器打开方式："window"（新窗口，默认）或 "tab"（新选项卡，仅 macOS） */
-  setFolderMode: (mode: "window" | "tab") =>
-    invoke<DesktopConfig>("set_folder_mode", { mode }),
+  setFolderMode: (mode: "window" | "tab") => invoke<DesktopConfig>("set_folder_mode", { mode }),
   /**
    * 设置界面语言；null = 跟随系统。
    * 后端会广播 config-changed 并按新语言重建托盘菜单。
@@ -121,9 +118,10 @@ export const desktop = {
   setAutoCheckUpdate: (enabled: boolean) =>
     invoke<DesktopConfig>("set_auto_check_update", { enabled }),
   /** 切换托盘图标的「有更新」箭头角标：检测发现新版本时加，恢复最新时摘 */
-  setTrayUpdateBadge: (hasUpdate: boolean) =>
-    invoke<void>("set_tray_update_badge", { hasUpdate }),
+  setTrayUpdateBadge: (hasUpdate: boolean) => invoke<void>("set_tray_update_badge", { hasUpdate }),
   showMainWindow: () => invoke<void>("show_main_window"),
+  /** 关闭（隐藏）主窗口：Ctrl/Cmd+W 快捷键使用，等价于点窗口 X（进程驻留托盘） */
+  hideMainWindow: () => invoke<void>("hide_main_window"),
   hideTrayPopup: () => invoke<void>("hide_tray_popup"),
   quitApp: () => invoke<void>("quit_app"),
   /** 用系统默认浏览器打开 http(s) 链接（设置页的源码仓库入口）；后端校验 scheme 白名单 */

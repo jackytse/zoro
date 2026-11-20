@@ -260,7 +260,7 @@ pub fn set_autostart(
 }
 
 /// 设置全局快捷键。
-/// - `None`：恢复平台默认（macOS ⌘+Shift+P / Windows Win+Shift+P）；
+/// - `None`：恢复平台默认（macOS ⌘+Shift+P / Windows Alt+Shift+P）；
 /// - `Some("")`：禁用；
 /// - `Some(组合)`：自定义，如 "Super+Shift+P"（global-hotkey 解析格式）。
 ///
@@ -491,6 +491,17 @@ pub fn set_locale(
 pub fn hide_tray_popup(app: AppHandle) -> Result<(), String> {
   if let Some(popup) = app.get_webview_window(tray::POPUP_LABEL) {
     let _ = popup.hide();
+  }
+  Ok(())
+}
+
+/// 关闭（隐藏）主窗口（Ctrl/Cmd+W 快捷键使用）。
+/// 托盘常驻应用的「关闭窗口」语义 = 隐藏（与点标题栏 X 一致，
+/// CloseRequested 在 lib.rs 被拦截为 hide），进程保持驻留托盘。
+#[tauri::command]
+pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
+  if let Some(main) = app.get_webview_window(tray::MAIN_LABEL) {
+    let _ = main.hide();
   }
   Ok(())
 }

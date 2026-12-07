@@ -1,0 +1,194 @@
+# 验证 GitHub 侧签名密钥能否生成更新清单（manifest）
+#
+# 目的：仅验证能力，不参与正式发版链路。CNB 才是当前更新源（客户端端点
+# 写死指向 cnb.cool/updater-manifest），本工作流不上传 Release、不改端点。
+#
+# 触发：workflow_dispatch（手动），可用 input 选择只跑某个平台。
+#
+# 验证原理：TAURI_SIGNING_PRIVATE_KEY（仓库 secret）注入构建步骤后，
+# tauri 的 createUpdaterArtifacts 会对更新包做 minisign 签名产出 .sig；
+# 收集三平台 .sig 后按 CNB 清单结构组装一份 latest.json 作为 artifact
+# 上传。能拿到含三平台 signature 的清单 = 密钥可用、链路通。
+#
+# 注意：--config 必须写成临时 JSON 文件再传路径——tauri CLI 的 --bundles
+# 是变长参数，命令尾部追加内联 JSON 会被当成 bundle 名吞掉（CNB 侧
+# v0.1.5 tag 流水线实测踩坑）。
+
+name: verify-manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "要验证的平台（all 跑三平台）"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - linux
+          - macos
+          - windows
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-manifest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+          - os: macos
+            runner: macos-latest
+          - os: windows
+            runner: windows-latest
+    # 用 input 过滤平台：all 全跑，否则只跑指定平台
+    if: github.event.inputs.platform == 'all' || github.event.inputs.platform == matrix.os
+    runs-on: ${{ matrix.runner }}
+    env:
+      PNPM_VERSION: 12.21.0
+      # 仓库 secret：CNB 侧同名密钥写入同一公钥（tauri.conf.json pubkey）
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@v5
+
+      - name: install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: setup node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: install rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: verify-${{ matrix.os }}
+          workspaces: src-tauri
+
+      - name: install linux dependencies (webkit2gtk etc.)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
+
+      - name: install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: write updater config override (bash)
+        if: matrix.os != 'windows'
+        shell: bash
+        run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY 未配置，无法验证签名"
+            exit 1
+          fi
+          printf '%s' '{"bundle":{"createUpdaterArtifacts":true}}' > .tauri-updater-config.json
+          cat .tauri-updater-config.json
+
+      - name: write updater config override (windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Error "TAURI_SIGNING_PRIVATE_KEY 未配置，无法验证签名"
+            exit 1
+          }
+          Set-Content -Path .tauri-updater-config.json -Value '{"bundle":{"createUpdaterArtifacts":true}}' -Encoding ascii
+          Get-Content .tauri-updater-config.json
+
+      # Linux：deb 是普通安装包，AppImage 才是更新包载体（.AppImage.sig）。
+      # 只构建 appimage，省一次 deb 的全量编译。
+      - name: build linux (appimage + updater sig)
+        if: matrix.os == 'linux'
+        run: pnpm tauri build --bundles appimage --config .tauri-updater-config.json
+
+      # macOS：开启 createUpdaterArtifacts 后额外产出 .app.tar.gz + .sig。
+      # tauri.conf.json 已有 signingIdentity "-"（ad-hoc），封装前签名。
+      - name: build macos (dmg + updater sig)
+        if: matrix.os == 'macos'
+        run: pnpm tauri build --bundles dmg --config .tauri-updater-config.json
+
+      # windows：NSIS setup.exe 是更新包载体（*-setup.exe.sig）；不构建 msi
+      # （WiX 在 CNB 自建节点会被杀软拦截，GitHub runner 虽无此问题但验证无需）
+      - name: build windows (nsis + updater sig)
+        if: matrix.os == 'windows'
+        shell: bash
+        run: pnpm tauri build --bundles nsis --config .tauri-updater-config.json
+
+      - name: collect updater sigs + show manifest (bash)
+        shell: bash
+        run: |
+          mkdir -p sigs
+          find src-tauri/target/release/bundle -name '*.sig' -exec cp {} sigs/ \;
+          echo "=== 收集到的签名文件 ==="
+          ls -lh sigs/
+          echo "=== 签名内容抽查 ==="
+          for f in sigs/*.sig; do echo "--- $f"; head -2 "$f"; done
+          # 组装清单：URL 用 GitHub release 占位（仅验证结构，不上传）
+          node -e '
+            const fs = require("fs");
+            const dir = "sigs";
+            const sigs = fs.readdirSync(dir).filter((f) => f.endsWith(".sig"));
+            const candidates = [
+              ["linux-x86_64", ".AppImage"],
+              ["darwin-aarch64", ".app.tar.gz"],
+              ["windows-x86_64", "-setup.exe"],
+            ];
+            const platforms = {};
+            for (const [p, suffix] of candidates) {
+              const pkg = sigs.map((s) => s.slice(0, -4))
+                .filter((n) => n.endsWith(suffix)).sort((a,b) => b.length - a.length)[0];
+              if (pkg) platforms[p] = {
+                signature: fs.readFileSync(dir + "/" + pkg + ".sig", "utf8").trim(),
+                url: "https://github.com/jackytse/zoro/releases/download/VERIFY/" + pkg,
+              };
+            }
+            const meta = {
+              version: "0.0.0-verify",
+              notes: "manifest 生成能力验证（非发版）",
+              pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+              platforms,
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(meta, null, 2));
+            console.log("=== 组装的 manifest ===");
+            console.log(JSON.stringify(meta, null, 2));
+          '
+          test -s latest.json || { echo "::error::manifest 未生成"; exit 1; }
+          COUNT=$(node -p "Object.keys(require('./latest.json').platforms).length")
+          echo "manifest 平台数: $COUNT"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::manifest 无任何平台签名——签名密钥未生效"
+            exit 1
+          fi
+
+      # 上传验证产物：sigs + latest.json，供下载核对签名与清单结构
+      - name: upload verification artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: verify-manifest-${{ matrix.os }}
+          path: |
+            sigs/
+            latest.json
+          if-no-files-found: error

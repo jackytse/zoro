@@ -111,11 +111,14 @@ jobs:
         if: matrix.os == 'linux'
         run: pnpm tauri build --bundles appimage --config .tauri-updater-config.json
 
-      # macOS：开启 createUpdaterArtifacts 后额外产出 .app.tar.gz + .sig。
+      # macOS：必须用 --bundles app（updater-enabled target）。
+      # createUpdaterArtifacts 在 .app 之外额外产出 .app.tar.gz + .sig；
+      # dmg 不是 updater target，只打 dmg 会警告「no updater-enabled targets
+      # were built」且不产出签名（首次验证实测踩坑）。
       # tauri.conf.json 已有 signingIdentity "-"（ad-hoc），封装前签名。
-      - name: build macos (dmg + updater sig)
+      - name: build macos (app + updater sig)
         if: matrix.os == 'macos'
-        run: pnpm tauri build --bundles dmg --config .tauri-updater-config.json
+        run: pnpm tauri build --bundles app --config .tauri-updater-config.json
 
       # windows：NSIS setup.exe 是更新包载体（*-setup.exe.sig）；不构建 msi
       # （WiX 在 CNB 自建节点会被杀软拦截，GitHub runner 虽无此问题但验证无需）

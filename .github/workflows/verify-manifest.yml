@@ -3,7 +3,7 @@
 # 目的：仅验证能力，不参与正式发版链路。CNB 才是当前更新源（客户端端点
 # 写死指向 cnb.cool/updater-manifest），本工作流不上传 Release、不改端点。
 #
-# 触发：workflow_dispatch（手动），可用 input 选择只跑某个平台。
+# 触发：workflow_dispatch（手动），固定三平台全跑（一次验证全覆盖）。
 #
 # 验证原理：TAURI_SIGNING_PRIVATE_KEY（仓库 secret）注入构建步骤后，
 # tauri 的 createUpdaterArtifacts 会对更新包做 minisign 签名产出 .sig；
@@ -18,17 +18,6 @@ name: verify-manifest
 
 on:
   workflow_dispatch:
-    inputs:
-      platform:
-        description: "要验证的平台（all 跑三平台）"
-        required: false
-        default: all
-        type: choice
-        options:
-          - all
-          - linux
-          - macos
-          - windows
 
 permissions:
   contents: read
@@ -49,8 +38,6 @@ jobs:
             runner: macos-latest
           - os: windows
             runner: windows-latest
-    # 用 input 过滤平台：all 全跑，否则只跑指定平台
-    if: github.event.inputs.platform == 'all' || github.event.inputs.platform == matrix.os
     runs-on: ${{ matrix.runner }}
     env:
       PNPM_VERSION: 12.21.0

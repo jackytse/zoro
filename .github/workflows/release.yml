@@ -10,10 +10,12 @@
 #   windows→ zoro-<ver>-windows-amd64-setup.exe / zoro-<ver>-windows-amd64.msi
 # 附件一律附带 .sha256 指纹文件。
 #
-# 应用内自动更新不走本流水线：更新端点是 CNB（tauri.conf.json 的
-# plugins.updater），更新包签名与 latest.json 由 CNB tag 流水线生成
-# 并推送到仓库 updater 分支。本流水线只产出普通安装包，因此也无需
-# 配置更新签名密钥。
+# 应用内更新清单（manifest）：本流水线用仓库 secret TAURI_SIGNING_PRIVATE_KEY
+# 给更新包签名（createUpdaterArtifacts），构建完成后由 finalize-manifest job
+# 汇总三平台 .sig，生成 latest.json / latest-beta.json 并覆盖上传到固定 tag
+# 「updater-manifest」的 Release，URL 指向本仓库 release 的更新包。
+# 与 CNB 侧的清单各自独立、结构一致（同一把签名密钥，公钥同一个）；
+# 当前客户端端点仍指向 CNB（tauri.conf.json），GitHub 这份清单作为备份/待切换。
 #
 # GitHub 官方托管 runner 环境干净（无第三方管家类软件拦截未签名工具），
 # NSIS / WiX 可正常构建，不存在 CNB Windows 自建节点上安装包被杀软
@@ -60,6 +62,10 @@ jobs:
       # pnpm 版本必须与 lockfile 格式匹配：CNB 侧 Dockerfile.ci / setup.sh
       # 同样固定 12.21.0，三处任一升级都要同步
       PNPM_VERSION: 12.21.0
+      # 更新包签名密钥（仓库 secret，与 CNB 同一把、公钥见 tauri.conf.json）。
+      # 注入后构建步骤用 --config 临时文件开启 createUpdaterArtifacts，
+      # 产出 AppImage / app.tar.gz / setup.exe 的 .sig 签名。
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
 
     steps:
       - name: checkout
@@ -118,29 +124,60 @@ jobs:
       - name: install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: build linux (deb)
+      # 写 createUpdaterArtifacts 覆盖配置。必须写成临时文件再传 --config
+      # 路径：tauri CLI 的 --bundles 是变长参数，尾部追加内联 JSON 会被
+      # 当成 bundle 名吞掉（CNB 侧 v0.1.5 tag 流水线实测踩坑）。
+      - name: enable updater signing
+        shell: bash
+        run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY 未配置，无法生成更新包签名"
+            exit 1
+          fi
+          printf '%s' '{"bundle":{"createUpdaterArtifacts":true}}' > .tauri-updater-config.json
+          echo "已开启 createUpdaterArtifacts"
+
+      - name: build linux (deb + appimage updater)
         if: matrix.os == 'linux'
-        run: pnpm tauri build --bundles deb
+        shell: bash
+        run: |
+          # deb 是普通安装包；appimage 是更新包载体（.AppImage + .sig）。
+          # 分开构建：deb 是主产物，appimage 联网下载 linuxdeploy 偶发失败
+          # 时至少 deb 链路完整（此处不 fallback——manifest 必须有 linux 条目）。
+          pnpm tauri build --bundles deb --config .tauri-updater-config.json
+          pnpm tauri build --bundles appimage --config .tauri-updater-config.json
 
-      - name: build macos (dmg)
+      - name: build macos (app + dmg updater)
         if: matrix.os == 'macos'
-        run: pnpm tauri build --bundles dmg
+        # --bundles app,dmg 一次构建同时产出 .app（进而 .app.tar.gz + .sig
+        # 更新包）与 .dmg 安装包；只打 dmg 不会产出签名（tauri 实测警告
+        # no updater-enabled targets were built）。
+        run: pnpm tauri build --bundles app,dmg --config .tauri-updater-config.json
 
-      - name: build windows (nsis + msi)
+      - name: build windows (nsis updater + msi)
         if: matrix.os == 'windows'
         # PowerShell 会把裸逗号当数组展开，这里走 cmd 语义要小心：
-        # 用重复 flag 的写法，与 CNB 侧 win-build.ps1 一致
+        # 用重复 flag 的写法，与 CNB 侧 win-build.ps1 一致。
+        # nsis setup.exe 同时作为安装包和更新包载体（带 .sig）；msi 面向
+        # 企业部署，不进更新链路但仍照常产出。
         shell: bash
-        run: pnpm tauri build --bundles nsis --bundles msi
+        run: pnpm tauri build --bundles nsis --bundles msi --config .tauri-updater-config.json
 
       - name: collect assets (linux)
         if: matrix.os == 'linux'
         shell: bash
         run: |
           V="${GITHUB_REF_NAME#v}"
-          mkdir -p release-assets
+          mkdir -p release-assets updater-sigs
+          # 安装包（deb）+ 更新包（AppImage）
           cp src-tauri/target/release/bundle/deb/*.deb "release-assets/zoro-${V}-linux-amd64.deb"
-          ( cd release-assets && sha256sum "zoro-${V}-linux-amd64.deb" > "zoro-${V}-linux-amd64.deb.sha256" )
+          cp src-tauri/target/release/bundle/appimage/*.AppImage "release-assets/zoro-${V}-linux-amd64.AppImage"
+          # 签名：一份进 release（与 CNB 对齐、可下载核对），一份进 artifact
+          # 供 finalize job 汇总——manifest 的 URL 指向重命名后的 release 资产，
+          # 签名是对原文件内容做的（重命名不影响 minisign 验证，CNB 已验证）
+          cp src-tauri/target/release/bundle/appimage/*.AppImage.sig "release-assets/zoro-${V}-linux-amd64.AppImage.sig"
+          cp src-tauri/target/release/bundle/appimage/*.AppImage.sig updater-sigs/
+          ( cd release-assets && for f in *.deb *.AppImage; do sha256sum "$f" > "$f.sha256"; done )
           ls -lh release-assets
 
       - name: collect assets (macos)
@@ -148,9 +185,13 @@ jobs:
         shell: bash
         run: |
           V="${GITHUB_REF_NAME#v}"
-          mkdir -p release-assets
+          mkdir -p release-assets updater-sigs
+          # 安装包（dmg）+ 更新包（.app.tar.gz）
           cp src-tauri/target/release/bundle/dmg/*.dmg "release-assets/zoro-${V}-macos-aarch64.dmg"
-          ( cd release-assets && shasum -a 256 "zoro-${V}-macos-aarch64.dmg" > "zoro-${V}-macos-aarch64.dmg.sha256" )
+          cp src-tauri/target/release/bundle/macos/zoro.app.tar.gz "release-assets/zoro-${V}-macos-aarch64.app.tar.gz"
+          cp src-tauri/target/release/bundle/macos/zoro.app.tar.gz.sig "release-assets/zoro-${V}-macos-aarch64.app.tar.gz.sig"
+          cp src-tauri/target/release/bundle/macos/zoro.app.tar.gz.sig updater-sigs/
+          ( cd release-assets && for f in *.dmg *.tar.gz; do shasum -a 256 "$f" > "$f.sha256"; done )
           ls -lh release-assets
 
       - name: collect assets (windows)
@@ -158,13 +199,26 @@ jobs:
         shell: bash
         run: |
           V="${GITHUB_REF_NAME#v}"
-          mkdir -p release-assets
+          mkdir -p release-assets updater-sigs
           # tauri 默认名形如 zoro_0.1.4_x64-setup.exe / zoro_0.1.4_x64_en-US.msi，
-          # 统一改成与 CNB 侧一致的短横线 <os>-<arch> 命名
+          # 统一改成与 CNB 侧一致的短横线 <os>-<arch> 命名。
+          # nsis setup.exe 同时是安装包和更新包载体（manifest URL 指向它）。
           cp src-tauri/target/release/bundle/nsis/*-setup.exe "release-assets/zoro-${V}-windows-amd64-setup.exe"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig "release-assets/zoro-${V}-windows-amd64-setup.exe.sig"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig updater-sigs/
           cp src-tauri/target/release/bundle/msi/*.msi "release-assets/zoro-${V}-windows-amd64.msi"
-          ( cd release-assets && for f in *; do sha256sum "$f" > "$f.sha256"; done )
+          ( cd release-assets && for f in *.exe *.msi; do sha256sum "$f" > "$f.sha256"; done )
           ls -lh release-assets
+
+      # 把签名单独传为 artifact，finalize job 汇总三平台 .sig 生成 manifest。
+      # 仅 tag 推送需要；workflow_dispatch 手动验证无需汇总
+      - name: upload updater sigs (for manifest)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v5
+        with:
+          name: updater-sigs-${{ matrix.os }}
+          path: updater-sigs/*.sig
+          if-no-files-found: error
 
       - name: create release if missing
         if: startsWith(github.ref, 'refs/tags/')
@@ -200,3 +254,105 @@ jobs:
           name: zoro-${{ matrix.os }}
           path: release-assets/*
           if-no-files-found: error
+
+  # 三平台构建完成后汇总 .sig，生成更新清单并覆盖上传到固定 tag
+  # 「updater-manifest」的 Release。与 CNB 侧同构，URL 指向本仓库 release
+  # 的更新包。仅 tag 推送执行；workflow_dispatch 手动验证不碰清单。
+  finalize-manifest:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      # 下载三平台上传的 .sig artifact，合并到同一目录
+      - name: download updater sigs
+        uses: actions/download-artifact@v5
+        with:
+          pattern: updater-sigs-*
+          path: sigs
+          merge-multiple: true
+
+      - name: inspect sigs
+        shell: bash
+        run: |
+          echo "=== 收集到的签名 ==="
+          ls -lh sigs/
+          test -n "$(ls sigs/*.sig 2>/dev/null)" || { echo "::error::无任何平台签名"; exit 1; }
+
+      # 组装清单：URL 指向本仓库 release 的重命名后资产，signature 直接
+      # 读 .sig 文件原文。通道规则与 CNB 一致：正式 tag 写双通道，
+      # 预发布 tag（含连字符）只写 beta。
+      - name: build manifest
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const dir = "sigs", tag = process.env.GITHUB_REF_NAME;
+            const V = tag.replace(/^v/, "");
+            const base = "https://github.com/jackytse/zoro/releases/download/" + tag;
+            const sigs = fs.readdirSync(dir).filter((f) => f.endsWith(".sig"));
+            // 从签名文件名后缀识别平台；URL 用 release 上的重命名资产名
+            const candidates = [
+              ["linux-x86_64", ".AppImage.sig", "zoro-" + V + "-linux-amd64.AppImage"],
+              ["darwin-aarch64", ".app.tar.gz.sig", "zoro-" + V + "-macos-aarch64.app.tar.gz"],
+              ["windows-x86_64", "-setup.exe.sig", "zoro-" + V + "-windows-amd64-setup.exe"],
+            ];
+            const platforms = {};
+            for (const [p, suffix, asset] of candidates) {
+              const sig = sigs.filter((s) => s.endsWith(suffix))
+                .sort((a, b) => b.length - a.length)[0];
+              if (sig) platforms[p] = {
+                signature: fs.readFileSync(dir + "/" + sig, "utf8").trim(),
+                url: base + "/" + asset,
+              };
+            }
+            const meta = {
+              version: V,
+              notes: "zoro " + tag,
+              pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+              platforms,
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(meta, null, 2));
+            console.log("=== 组装的 manifest ===");
+            console.log(JSON.stringify(meta.platforms, null, 2));
+            if (Object.keys(platforms).length === 0) {
+              console.error("无平台条目，签名收集失败");
+              process.exit(1);
+            }
+          '
+
+      # 创建/更新固定 tag「updater-manifest」的 Release（幂等），
+      # make_latest=false 避免抢走仓库「最新发布」入口
+      - name: ensure updater-manifest release
+        shell: bash
+        run: |
+          if gh release view updater-manifest > /dev/null 2>&1; then
+            echo "updater-manifest release 已存在，覆盖上传"
+          else
+            gh release create updater-manifest \
+              --title "updater-manifest" \
+              --notes "应用内热更新清单（CI 自动维护，请勿手动编辑）。latest.json = 正式版；latest-beta.json = 预发布。" \
+              --latest=false
+            echo "updater-manifest release 已创建"
+          fi
+
+      - name: upload manifest
+        shell: bash
+        run: |
+          # 正式 tag：双通道都写本 release（预发布用户只会升到更高正式版）
+          # 预发布 tag：只写 beta，不污染正式通道
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            cp latest.json latest-beta.json
+            gh release upload updater-manifest latest-beta.json --clobber
+            echo "（预发布 tag：正式通道清单保持不变）"
+          else
+            gh release upload updater-manifest latest.json --clobber
+            cp latest.json latest-beta.json
+            gh release upload updater-manifest latest-beta.json --clobber
+          fi
+          echo "=== updater-manifest 资产 ==="
+          gh release view updater-manifest --json assets -q '.assets[].name'

@@ -52,9 +52,24 @@ fn channel_endpoint(channel: &str) -> Result<url::Url, String> {
     .map_err(|e| format!("更新端点 URL 无效: {e}"))
 }
 
+/// 判断插件错误是否为「清单里有新版本，但当前平台没有对应更新包」。
+///
+/// 这类错误来自发布流水线的中间态清单（某平台尚未构建完），或某端构建失败
+/// 导致签名缺失——不是真正的更新失败：按「无更新」处理即可，已装旧版客户端
+/// 因此也不会弹出「缺平台」错误 toast，等下一份完整清单发布后自然能升级。
+/// 其余错误（网络 / ReleaseNotFound / 签名校验等）保持原样抛给前端。
+fn is_missing_target_error(error: &tauri_plugin_updater::Error) -> bool {
+  matches!(
+    error,
+    tauri_plugin_updater::Error::TargetNotFound(_)
+      | tauri_plugin_updater::Error::TargetsNotFound(_)
+  )
+}
+
 /// 检测更新：按通道请求对应清单，与当前版本比对（插件内部按 semver 比较，
 /// 预发布版本号如 0.1.6-beta.1 与正式版比较的语义符合 semver 规范）。
-/// 返回 Some 表示发现新版本，None 表示已是最新。
+/// 返回 Some 表示发现新版本，None 表示已是最新（含「清单有新版本但当前平台
+/// 无包」的优雅降级场景）。
 #[tauri::command]
 pub async fn updater_check(
   app: AppHandle,
@@ -66,7 +81,7 @@ pub async fn updater_check(
 
   // endpoints() 覆盖 tauri.conf.json 里的默认端点；公钥仍从配置读取。
   // build() 把配置固化为 Updater 实例（会先解析并校验公钥），再由它检测
-  let update = app
+  let update = match app
     .updater_builder()
     .endpoints(vec![url])
     .map_err(|e| e.to_string())?
@@ -74,7 +89,17 @@ pub async fn updater_check(
     .map_err(|e| e.to_string())?
     .check()
     .await
-    .map_err(|e| e.to_string())?;
+  {
+    Ok(update) => update,
+    // 清单有新版本但当前平台缺包：记清晰日志、清空 pending，按「无更新」返回。
+    // Error 是 #[non_exhaustive]，下方兜底分支必须保留。
+    Err(error) if is_missing_target_error(&error) => {
+      log::warn!("更新清单有新版本，但当前平台无对应更新包（{error}），按“无更新”处理");
+      *pending.0.lock().unwrap() = None;
+      return Ok(None);
+    }
+    Err(error) => return Err(error.to_string()),
+  };
 
   // 检测结果与待安装对象必须严格一一对应：命中时写入新实例，
   // 未命中（已是最新 / 清单回滚 / 切到无更新的通道）时清空上次残留的旧实例，
@@ -123,4 +148,26 @@ pub async fn updater_download_and_install(
     )
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::is_missing_target_error;
+
+  #[test]
+  fn missing_target_errors_are_classified_as_graceful_no_update() {
+    // 当前平台缺包（插件按精确 target 查询失败的分支）
+    assert!(is_missing_target_error(&tauri_plugin_updater::Error::TargetNotFound(
+      "linux-x86_64".into()
+    )));
+    // 当前平台与原平台都找不到（fallback 全部落空的分支）
+    assert!(is_missing_target_error(&tauri_plugin_updater::Error::TargetsNotFound(vec![
+      "darwin-aarch64".into(),
+      "darwin-x86_64".into(),
+    ])));
+
+    // 其它错误必须保持原样抛给前端，不能被吞掉
+    assert!(!is_missing_target_error(&tauri_plugin_updater::Error::ReleaseNotFound));
+    assert!(!is_missing_target_error(&tauri_plugin_updater::Error::UnsupportedArch));
+  }
 }

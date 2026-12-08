@@ -288,47 +288,95 @@ jobs:
           ls -lh sigs/
           test -n "$(ls sigs/*.sig 2>/dev/null)" || { echo "::error::无任何平台签名"; exit 1; }
 
-      # 组装清单：URL 指向本仓库 release 的重命名后资产，signature 直接
-      # 读 .sig 文件原文。通道规则与 CNB 一致：正式 tag 写双通道，
-      # 预发布 tag（含连字符）只写 beta。
+      # 组装候选清单：与 CNB 侧共用 ci/build-manifest.mjs，避免两处平台识别
+      # / URL 生成逻辑漂移。此步只生成文件，不发布。
       - name: build manifest
         shell: bash
         run: |
-          node -e '
-            const fs = require("fs");
-            const dir = "sigs", tag = process.env.GITHUB_REF_NAME;
-            const V = tag.replace(/^v/, "");
-            const base = "https://github.com/jackytse/zoro/releases/download/" + tag;
-            const sigs = fs.readdirSync(dir).filter((f) => f.endsWith(".sig"));
-            // 从签名文件名后缀识别平台；URL 用 release 上的重命名资产名
-            const candidates = [
-              ["linux-x86_64", ".AppImage.sig", "zoro-" + V + "-linux-amd64.AppImage"],
-              ["darwin-aarch64", ".app.tar.gz.sig", "zoro-" + V + "-macos-aarch64.app.tar.gz"],
-              ["windows-x86_64", "-setup.exe.sig", "zoro-" + V + "-windows-amd64-setup.exe"],
-            ];
-            const platforms = {};
-            for (const [p, suffix, asset] of candidates) {
-              const sig = sigs.filter((s) => s.endsWith(suffix))
-                .sort((a, b) => b.length - a.length)[0];
-              if (sig) platforms[p] = {
-                signature: fs.readFileSync(dir + "/" + sig, "utf8").trim(),
-                url: base + "/" + asset,
-              };
-            }
-            const meta = {
-              version: V,
-              notes: "zoro " + tag,
-              pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-              platforms,
-            };
-            fs.writeFileSync("latest.json", JSON.stringify(meta, null, 2));
-            console.log("=== 组装的 manifest ===");
-            console.log(JSON.stringify(meta.platforms, null, 2));
-            if (Object.keys(platforms).length === 0) {
-              console.error("无平台条目，签名收集失败");
-              process.exit(1);
-            }
-          '
+          node ci/build-manifest.mjs assemble \
+            --sigs-dir sigs --tag "$GITHUB_REF_NAME" --url-mode github \
+            --out latest.json
+
+      # 发布关卡：完整性 + 版本单调。线上清单匿名下载；下载失败（非 404）
+      # 保守跳过，绝不贸然覆盖。判定结果写入 GITHUB_ENV 供上传步骤消费。
+      # 即便 build 三端 job 都成功，某端「job 成功却没产签名」仍可能产出
+      # 残缺清单，这道关卡正是兜底。
+      - name: manifest publish gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/jackytse/zoro/releases/download/updater-manifest"
+
+          fetch_state="absent"
+          fetch_file=""
+          fetch_current() {
+            fetch_file="current-$1"
+            local http
+            http="$(curl -sL --retry 3 --retry-all-errors --retry-delay 2 \
+              -o "$fetch_file" -w '%{http_code}' "$BASE/$1" || true)"
+            if [[ "$http" == "200" ]] && node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$fetch_file" 2>/dev/null; then
+              fetch_state="ok"
+            elif [[ "$http" == "404" ]]; then
+              fetch_state="absent"
+            else
+              fetch_state="error"
+            fi
+          }
+
+          # 退出码沿用 gate 子命令：0 = 可发布，10 = 策略拒绝，其它 = 脚本错误
+          gate() {
+            if [[ "$1" == "ok" ]]; then
+              node ci/build-manifest.mjs gate --candidate latest.json --current "$2" --tag "$GITHUB_REF_NAME"
+            else
+              node ci/build-manifest.mjs gate --candidate latest.json --tag "$GITHUB_REF_NAME"
+            fi
+          }
+
+          declare -A STATE=()
+          declare -A FILE=()
+          for name in latest.json latest-beta.json; do
+            fetch_current "$name"
+            STATE["$name"]="$fetch_state"
+            FILE["$name"]="$fetch_file"
+          done
+
+          if [[ "${STATE[latest.json]}" == "error" || "${STATE[latest-beta.json]}" == "error" ]]; then
+            echo "::warning::读取线上清单失败（stable=${STATE[latest.json]} beta=${STATE[latest-beta.json]}），保守跳过清单发布"
+            echo "SKIP_ALL=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          is_pre="false"
+          [[ "$GITHUB_REF_NAME" == *-* ]] && is_pre="true"
+
+          if [[ "$is_pre" == "true" ]]; then
+            echo "INFO: 预发布 tag，stable 通道不参与发布"
+            echo "PUBLISH_STABLE=false" >> "$GITHUB_ENV"
+          else
+            if gate "${STATE[latest.json]}" "${FILE[latest.json]}"; then
+              echo "PUBLISH_STABLE=true" >> "$GITHUB_ENV"
+            else
+              rc=$?
+              if [[ "$rc" -ne 10 ]]; then
+                echo "::error::stable 发布关卡脚本异常（exit=$rc）"
+                exit 1
+              fi
+              echo "PUBLISH_STABLE=false" >> "$GITHUB_ENV"
+              echo "::warning::stable 通道未通过发布关卡，保留线上清单（tag=$GITHUB_REF_NAME）"
+            fi
+          fi
+
+          if gate "${STATE[latest-beta.json]}" "${FILE[latest-beta.json]}"; then
+            echo "PUBLISH_BETA=true" >> "$GITHUB_ENV"
+          else
+            rc=$?
+            if [[ "$rc" -ne 10 ]]; then
+              echo "::error::beta 发布关卡脚本异常（exit=$rc）"
+              exit 1
+            fi
+            echo "PUBLISH_BETA=false" >> "$GITHUB_ENV"
+            echo "::warning::beta 通道未通过发布关卡，保留线上清单（tag=$GITHUB_REF_NAME）"
+          fi
 
       # 创建/更新固定 tag「updater-manifest」的 Release（幂等），
       # make_latest=false 避免抢走仓库「最新发布」入口
@@ -345,19 +393,38 @@ jobs:
             echo "updater-manifest release 已创建"
           fi
 
+      # 只上传通过关卡的通道；两通道都拒绝时不覆盖任何线上清单。
       - name: upload manifest
         shell: bash
         run: |
+          set -euo pipefail
+          if [[ "${SKIP_ALL:-false}" == "true" ]]; then
+            echo "::warning::线上清单读取异常，本次跳过上传"
+            exit 0
+          fi
+
           # 正式 tag：双通道都写本 release（预发布用户只会升到更高正式版）
           # 预发布 tag：只写 beta，不污染正式通道
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            cp latest.json latest-beta.json
-            gh release upload updater-manifest latest-beta.json --clobber
+            if [[ "${PUBLISH_BETA:-false}" == "true" ]]; then
+              cp latest.json latest-beta.json
+              gh release upload updater-manifest latest-beta.json --clobber
+            else
+              echo "beta 通道未通过关卡，保留线上清单"
+            fi
             echo "（预发布 tag：正式通道清单保持不变）"
           else
-            gh release upload updater-manifest latest.json --clobber
-            cp latest.json latest-beta.json
-            gh release upload updater-manifest latest-beta.json --clobber
+            if [[ "${PUBLISH_STABLE:-false}" == "true" ]]; then
+              gh release upload updater-manifest latest.json --clobber
+            else
+              echo "stable 通道未通过关卡，保留线上清单"
+            fi
+            if [[ "${PUBLISH_BETA:-false}" == "true" ]]; then
+              cp latest.json latest-beta.json
+              gh release upload updater-manifest latest-beta.json --clobber
+            else
+              echo "beta 通道未通过关卡，保留线上清单"
+            fi
           fi
           echo "=== updater-manifest 资产 ==="
           gh release view updater-manifest --json assets -q '.assets[].name'

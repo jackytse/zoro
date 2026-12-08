@@ -79,7 +79,8 @@ chore: bump version to 0.1.9
 - **配置兼容**：配置字段优先用 `Option<T>` + `#[serde(default)]`，旧配置缺字段时能正常反序列化；语义变更时做归一化（可参考 `terminal_mode()` / `locale()`），不要让用户手工迁移。
 - **多语言同步**：界面文案在 `src/i18n/locales/{en,zh-CN,zh-TW}.ts` 三份语言包中保持一致（以 zh-CN 为最全、`fallbackLocale`）；修改托盘右键菜单文案时，同步 `src-tauri/src/tray.rs` 中按 locale 的分支。
 - **版本一致性**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 的版本需一致；发布 tag 必须与 `tauri.conf.json` 版本相同，CI 会校验。
-- **构建顺序**：CI 门禁（`ci/test.sh`）先 `pnpm run build` 再 `cargo test --locked`——`tauri::generate_context!` 在编译期读取 `frontendDist`（`../dist`），必须先产出前端构建。
+- **构建顺序**：CI 门禁（`ci/test.sh`）先跑清单关卡单测（`node --test ci/build-manifest.test.mjs`），再 `pnpm run build` 与 `cargo test --locked`——`tauri::generate_context!` 在编译期读取 `frontendDist`（`../dist`），必须先产出前端构建。
+- **更新清单发布关卡**：`ci/build-manifest.mjs` 在覆盖线上 `latest.json` / `latest-beta.json` 前校验「覆盖全部期望平台 + 版本不降级」，残缺清单绝不发布（同版本可从残缺补齐为完整）。默认期望平台为 `linux-x86_64,darwin-aarch64,windows-x86_64`；仅当有意下架某平台时，在发布流水线设置 `EXPECTED_PLATFORMS`（逗号分隔）覆盖，日常无需设置。CNB 与 GitHub 两侧共用该脚本，改动关卡逻辑时两端同时生效。
 - **依赖锁文件**：`Cargo.lock` 变动需随 PR 提交（CI 使用 `--locked`）；pnpm 12 构建脚本白名单在 `pnpm-workspace.yaml` 的 `allowBuilds`。
 - **Windows 脚本**：`ci/win-*.ps1` 必须带 UTF-8 BOM，否则 PowerShell 5.x 无法正确解析中文。
 
@@ -174,7 +175,8 @@ chore: bump version to 0.1.9
 - **Config compatibility**: prefer `Option<T>` + `#[serde(default)]` for config fields so old files without them still deserialize; normalize semantic changes (see `terminal_mode()` / `locale()`) instead of asking users to migrate manually.
 - **i18n sync**: keep messages consistent across `src/i18n/locales/{en,zh-CN,zh-TW}.ts` (zh-CN is the most complete and the `fallbackLocale`). When changing tray context-menu labels, update the locale branches in `src-tauri/src/tray.rs` too.
 - **Version consistency**: keep versions aligned in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`. Release tags must match the `tauri.conf.json` version; CI enforces this.
-- **Build order**: the CI gate (`ci/test.sh`) runs `pnpm run build` before `cargo test --locked`, because `tauri::generate_context!` reads `frontendDist` (`../dist`) at compile time.
+- **Build order**: the CI gate (`ci/test.sh`) first runs the manifest-gate tests (`node --test ci/build-manifest.test.mjs`), then `pnpm run build` and `cargo test --locked`, because `tauri::generate_context!` reads `frontendDist` (`../dist`) at compile time.
+- **Updater manifest gate**: `ci/build-manifest.mjs` verifies that the candidate covers all expected platforms and is not older than the live version before overwriting the live `latest.json` / `latest-beta.json`; partial manifests are never published (a complete candidate may fill in a partial live manifest at the same version). Default expected platforms are `linux-x86_64,darwin-aarch64,windows-x86_64`. Only override with `EXPECTED_PLATFORMS` (comma-separated) when intentionally retiring a platform; no need to set it normally. CNB and GitHub share this script, so gate changes apply to both.
 - **Lockfiles**: commit `Cargo.lock` changes with your PR (CI uses `--locked`). The pnpm 12 build-script allowlist lives in `allowBuilds` in `pnpm-workspace.yaml`.
 - **Windows scripts**: `ci/win-*.ps1` must carry a UTF-8 BOM, or PowerShell 5.x cannot parse Chinese correctly.
 
